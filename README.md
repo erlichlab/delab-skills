@@ -155,7 +155,7 @@ supporting files are in
 - **`SKILL.md`** — the thirteen core principles, stated language-agnostically:
   package/environment management, functional code, keeping I/O, analysis, and
   plotting in separate layers, stating the point of a visualisation first
-  (details in `visualisation.md`), small single-purpose functions,
+  (details in `visualisation.md`, practical plotting ideas in `plotting.md`), small single-purpose functions,
   `map`/vectorization over hand-rolled loops, caching expensive results,
   test-driven development, never storing secrets or hard-coded paths, failing
   loudly, comments that explain the present rather than the history,
@@ -198,6 +198,7 @@ delab-skills/
 │           ├── delab-coding-practices/  # the principles
 │           │   ├── SKILL.md
 │           │   ├── gitlab-workflow.md
+│           │   ├── plotting.md
 │           │   ├── visualisation.md
 │           │   └── languages/
 │           ├── delab-agentic-workflow/  # agents orchestrating agents
@@ -241,7 +242,7 @@ its own small merge request that changes both files.
 
 ## Status
 
-`v3.1`. Coding practices and workflows are separate skills: pick a workflow at
+`v3.2`. Coding practices and workflows are separate skills: pick a workflow at
 the start of a session, and the principles come with it. All four language
 files (Python, Julia, MATLAB, R) are fleshed out, and every skill follows the
 Agent Skills standard, so they travel to agents other than Claude Code.
