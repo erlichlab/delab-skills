@@ -155,12 +155,12 @@ supporting files are in
 - **`SKILL.md`** — the thirteen core principles, stated language-agnostically:
   package/environment management, functional code, keeping I/O, analysis, and
   plotting in separate layers, stating the point of a visualisation first
-  (details in `visualisation.md`, practical plotting ideas in `plotting.md`), small single-purpose functions,
-  `map`/vectorization over hand-rolled loops, caching expensive results,
-  test-driven development, never storing secrets or hard-coded paths, failing
-  loudly, comments that explain the present rather than the history,
-  optimizing only when needed (parallelizing at the coarsest level), and
-  working in short-lived feature branches.
+  (details in `visualisation.md`, practical plotting ideas in `plotting.md`),
+  small single-purpose functions, `map`/vectorization over hand-rolled loops,
+  caching expensive results, test-driven development, never storing secrets or
+  hard-coded paths, failing loudly, comments that explain the present rather
+  than the history, optimizing only when needed (parallelizing at the coarsest
+  level), and working in short-lived feature branches.
 - **`languages/`** — per-language idioms and concrete *before → after*
   examples: `python.md`, `julia.md`, `matlab.md`, `r.md`.
 - **[`gitlab-workflow.md`](plugins/delab-coding-practices/skills/delab-coding-practices/gitlab-workflow.md)**

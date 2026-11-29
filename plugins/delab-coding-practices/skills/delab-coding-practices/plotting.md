@@ -27,7 +27,9 @@ you want the full-featured version of any idea, go to his library.
 The examples share one story: panel **a** shows effect against dose, panel
 **b** compares control and drug subjects with a significance bracket. Each
 language's blocks are meant to be run in order as one script (with the final
-"Putting it together" block last). Python needs `matplotlib`, `numpy` and
+"Putting it together" block last). Each language draws its own random data,
+so the three figures and their p-values are not comparable with each other.
+Python needs `matplotlib`, `numpy` and
 `scipy` (`uv run --with matplotlib --with numpy --with scipy python fig.py`),
 Julia needs `CairoMakie` and `HypothesisTests`, R needs `ggplot2` and
 `patchwork`. Following principle 1, put these in the project's manifest
@@ -47,7 +49,8 @@ same idea and can be shared between projects):
 ```python
 import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.collections import PathCollection
+from matplotlib.collections import LineCollection, PathCollection
+from matplotlib.path import Path
 from scipy import stats
 
 rng = np.random.default_rng(0)
@@ -114,40 +117,104 @@ theme_set(lab_theme())
 
 An axis line that runs past the last tick suggests data range that is not
 there; ending it at the ticks makes the axis say exactly which values were
-shown. matplotlib can shorten a spine directly. Call this after limits and
-ticks are final, since it reads them.
+shown. **This only works if the first and last tick bracket the data.**
+Otherwise the axis line stops short of points that are drawn. So choose ticks
+that cover the data (`covering_ticks` below does, on a round step), and let the
+helper raise if they do not, or if the axis has no ticks at all (principle 9).
+Do not shorten the axis of a categorical variable: the category positions are
+not a data range, so leave that axis full length (the Python and R helpers
+below take a choice of axes; the short Julia one always shortens both, so its
+panel b x axis ends at the two categories).
+
+In matplotlib, call `end_axes_at_ticks` after the data are drawn and the ticks
+set, since it reads both.
 
 ```python
-def end_axes_at_ticks(ax):
-    """Shorten the left and bottom spines to span the first to last tick."""
-    for spine, axis, (lo, hi) in (
-        ("bottom", ax.xaxis, ax.get_xlim()),
-        ("left", ax.yaxis, ax.get_ylim()),
-    ):
+def covering_ticks(values, step):
+    """Ticks every `step`, from just below min(values) to just above max(values)."""
+    lo = np.floor(np.min(values) / step) * step
+    hi = np.ceil(np.max(values) / step) * step
+    return np.arange(lo, hi + step / 2, step)
+
+
+def end_axes_at_ticks(ax, spines=("bottom", "left")):
+    """Shorten the chosen spines to span the first to last tick.
+
+    Raises if an axis has no tick in view, or if its data reach beyond the
+    end ticks (the spine would stop short of the data).
+    """
+    axes = {
+        "bottom": (ax.xaxis, ax.get_xlim(), ax.dataLim.intervalx),
+        "left": (ax.yaxis, ax.get_ylim(), ax.dataLim.intervaly),
+    }
+    for spine in spines:
+        axis, (lo, hi), (data_lo, data_hi) = axes[spine]
         ticks = [t for t in axis.get_majorticklocs() if lo <= t <= hi]
+        if not ticks:
+            raise ValueError(f"{spine} axis has no ticks in view; set ticks first")
+        if data_lo < min(ticks) - 1e-9 or data_hi > max(ticks) + 1e-9:
+            raise ValueError(
+                f"{spine} axis: data span {data_lo:.3g} to {data_hi:.3g} but ticks "
+                f"span {min(ticks):.3g} to {max(ticks):.3g}; use ticks that cover the data")
         ax.spines[spine].set_bounds(min(ticks), max(ticks))
     return ax
 ```
 
-Makie spines cannot be shortened, so hide them and draw the two lines
-yourself (the caller passes the same tick positions it set on the axis):
+As far as we know Makie spines cannot be shortened, so the Julia version hides
+them and draws the two lines itself, with limits set from the ticks (`pad`
+is the margin beyond the end ticks, as a fraction of the tick range, for x
+and y). The caller sets the ticks on the axis and passes the same positions
+and the data they must cover.
 
 ```julia
-function end_axes_at_ticks!(ax, xticks, yticks, limits)
+covering_ticks(values, step) =
+    floor(minimum(values) / step) * step:step:ceil(maximum(values) / step) * step
+
+function end_axes_at_ticks!(ax, xticks, yticks; xdata, ydata, pad = (0.05, 0.05))
+    for (name, ticks, data) in (("x", xticks, xdata), ("y", yticks, ydata))
+        isempty(ticks) && error("$name axis has no ticks")
+        if minimum(data) < first(ticks) || maximum(data) > last(ticks)
+            error("$name axis: data span $(extrema(data)) but ticks span " *
+                  "$((first(ticks), last(ticks))); use ticks that cover the data")
+        end
+    end
+    xspan, yspan = last(xticks) - first(xticks), last(yticks) - first(yticks)
+    xlo, ylo = first(xticks) - pad[1] * xspan, first(yticks) - pad[2] * yspan
     hidespines!(ax, :l, :b)
-    limits!(ax, limits...)
-    xlo, ylo = limits[1], limits[3]
+    limits!(ax, xlo, last(xticks) + pad[1] * xspan, ylo, last(yticks) + pad[2] * yspan)
     lines!(ax, [first(xticks), last(xticks)], [ylo, ylo]; color = :black, linewidth = 3)
     lines!(ax, [xlo, xlo], [first(yticks), last(yticks)]; color = :black, linewidth = 3)
     return ax
 end
 ```
 
-ggplot2 (3.5.0 or later) has this built in:
+ggplot2 (3.5.0 or later) can cap the axis lines at the end ticks
+(`guide_axis(cap = "both")`). It does not check that the ticks cover the data,
+so the helper builds the plot to check that, and the scale needs `limits` set
+to the tick range or the outer ticks are dropped:
 
 ```r
-end_axes_at_ticks <- function() {
-  guides(x = guide_axis(cap = "both"), y = guide_axis(cap = "both"))
+covering_breaks <- function(values, step) {
+  seq(floor(min(values) / step) * step, ceiling(max(values) / step) * step, by = step)
+}
+
+end_axes_at_ticks <- function(plot, axes = c("x", "y")) {
+  built <- ggplot_build(plot)
+  panel <- built$layout$panel_params[[1]]
+  scales <- list(x = built$layout$panel_scales_x[[1]], y = built$layout$panel_scales_y[[1]])
+  for (a in axes) {
+    breaks <- panel[[a]]$breaks
+    breaks <- breaks[!is.na(breaks)]  # breaks outside the scale limits are NA
+    if (length(breaks) == 0) stop(a, " axis has no ticks in view")
+    data_range <- scales[[a]]$range$range
+    if (data_range[1] < min(breaks) - 1e-9 || data_range[2] > max(breaks) + 1e-9) {
+      stop(sprintf("%s axis: data span %.3g to %.3g but ticks span %.3g to %.3g; ",
+                   a, data_range[1], data_range[2], min(breaks), max(breaks)),
+           "use ticks that cover the data")
+    }
+  }
+  cap <- function(a) if (a %in% axes) "both" else "none"
+  plot + guides(x = guide_axis(cap = cap("x")), y = guide_axis(cap = cap("y")))
 }
 ```
 
@@ -167,7 +234,7 @@ def plot_dose_response(ax, dose, effect):
     ax.set_xlabel("Dose (mg/kg)")
     ax.set_ylabel("Effect (% change in P(correct))")
     ax.set_xticks(np.unique(dose))  # one tick per tested dose
-    ax.yaxis.set_major_locator(plt.MaxNLocator(4))
+    ax.set_yticks(covering_ticks(effect, 5))
     return end_axes_at_ticks(ax)
 ```
 
@@ -176,20 +243,21 @@ function plot_dose_response!(ax, dose, effect)
     scatter!(ax, dose, effect; markersize = 10, color = (:black, 0.5))
     ax.xlabel = "Dose (mg/kg)"
     ax.ylabel = "Effect (% change in P(correct))"
-    xt, yt = [1, 2, 4, 8], 0:6:18
+    xt, yt = sort(unique(dose)), covering_ticks(effect, 5)
     ax.xticks, ax.yticks = xt, yt
-    return end_axes_at_ticks!(ax, xt, yt, (0.4, 8.6, -1.5, 21))
+    return end_axes_at_ticks!(ax, xt, yt; xdata = dose, ydata = effect)
 end
 ```
 
 ```r
 plot_dose_response <- function(dose, effect) {
-  ggplot(data.frame(dose, effect), aes(dose, effect)) +
+  yt <- covering_breaks(effect, 5)
+  plot <- ggplot(data.frame(dose, effect), aes(dose, effect)) +
     geom_point(size = 3, alpha = 0.5) +
     scale_x_continuous(breaks = unique(dose)) +
-    scale_y_continuous(breaks = seq(0, 18, 6)) +
-    labs(x = "Dose (mg/kg)", y = "Effect (% change in P(correct))") +
-    end_axes_at_ticks()
+    scale_y_continuous(breaks = yt, limits = range(yt)) +
+    labs(x = "Dose (mg/kg)", y = "Effect (% change in P(correct))")
+  end_axes_at_ticks(plot)
 }
 ```
 
@@ -198,8 +266,9 @@ plot_dose_response <- function(dose, effect) {
 A bracket over the two groups with stars (or an exact p-value) puts the test
 result where the eye is, but only if the test is real: draw the bracket from
 a p-value you computed, never from a hand-typed label. Give the bracket room
-(make sure the axis limit includes it, or it is silently out of view) and
-keep the label clear of the line (see idea 5).
+(the axis ticks and limits must reach above it, with space for its label, or
+it is cut off or out of view) and keep the label clear of the line (see
+idea 5).
 
 ```python
 def p_to_stars(p):
@@ -214,12 +283,10 @@ def add_bracket(ax, x1, x2, y, p, height=1.0):
     ax.plot([x1, x1, x2, x2], [y, y + height, y + height, y], color="black", lw=0.8)
     ax.annotate(p_to_stars(p), ((x1 + x2) / 2, y + height), xytext=(0, 3),
                 textcoords="offset points", ha="center", va="bottom")  # 3 pt clear of the line
-    top = ax.get_ylim()[1]
-    ax.set_ylim(top=max(top, y + 3 * height))  # a bracket out of view is invisible
     return ax
 
 
-def plot_group_comparison(ax, control, drug, p):
+def plot_group_comparison(ax, control, drug, p, rng):
     """Draw each subject faintly, the group mean bold, and a bracket for p."""
     for x, values in enumerate((control, drug)):
         ax.scatter(np.full(values.size, x) + rng.uniform(-0.1, 0.1, values.size),
@@ -228,11 +295,15 @@ def plot_group_comparison(ax, control, drug, p):
     ax.set_xticks([0, 1], ["Control", "Drug"])
     ax.set_ylabel("Effect (% change in P(correct))")
     ax.set_xlim(-0.6, 1.6)
-    add_bracket(ax, 0, 1, max(control.max(), drug.max()) + 1, p)
-    return end_axes_at_ticks(ax)
+    y_bracket = max(control.max(), drug.max()) + 1
+    add_bracket(ax, 0, 1, y_bracket, p)
+    # + 3: room above the bracket for its label
+    ax.set_yticks(covering_ticks(np.r_[control, drug, y_bracket + 3], 5))
+    return end_axes_at_ticks(ax, spines=("left",))  # categories: x axis stays full length
 ```
 
-Makie ships `bracket!`:
+Recent Makie ships `bracket!` (checked with 0.15.17; check your version if it
+is missing):
 
 ```julia
 function p_to_stars(p)
@@ -255,11 +326,16 @@ function plot_group_comparison!(ax, control, drug, p, rng)
                  markersize = 10, color = (:black, 0.5))
         lines!(ax, [x - 1.25, x - 0.75], fill(mean(values), 2); color = :black, linewidth = 4)
     end
-    xt, yt = [0, 1], 0:5:15
-    ax.xticks, ax.yticks = (xt, ["Control", "Drug"]), yt
     ax.ylabel = "Effect (% change in P(correct))"
-    add_bracket!(ax, 0, 1, maximum(vcat(control, drug)) + 2, p)
-    return end_axes_at_ticks!(ax, xt, yt, (-0.6, 1.6, -4, 19))
+    y_bracket = maximum(vcat(control, drug)) + 2
+    add_bracket!(ax, 0, 1, y_bracket, p)
+    xt = [0, 1]
+    ydata = [vcat(control, drug); y_bracket + 3]  # + 3: room above the bracket for its label
+    yt = covering_ticks(ydata, 5)
+    ax.xticks, ax.yticks = (xt, ["Control", "Drug"]), yt
+    # xdata is the category positions; the jitter and mean bars are decoration, so
+    # pad x out to cover them
+    return end_axes_at_ticks!(ax, xt, yt; xdata = xt, ydata = ydata, pad = (0.6, 0.05))
 end
 ```
 
@@ -280,16 +356,18 @@ add_bracket <- function(x1, x2, y, p, height = 1) {
 }
 
 plot_group_comparison <- function(control, drug, p) {
-  df <- data.frame(group = rep(c("Control", "Drug"), each = 12), effect = c(control, drug))
-  ggplot(df, aes(group, effect)) +
+  df <- data.frame(group = rep(c("Control", "Drug"), times = c(length(control), length(drug))),
+                   effect = c(control, drug))
+  y_bracket <- max(df$effect) + 1
+  yt <- covering_breaks(c(df$effect, y_bracket + 3), 5)  # + 3: room above the bracket for its label
+  plot <- ggplot(df, aes(group, effect)) +
     geom_point(alpha = 0.5, size = 3, position = position_jitter(width = 0.1, height = 0, seed = 1)) +
     stat_summary(fun = mean, geom = "errorbar", aes(ymin = after_stat(y), ymax = after_stat(y)),
                  width = 0.5, linewidth = 1.2) +
-    add_bracket(1, 2, max(df$effect) + 1, p) +
-    # headroom above the bracket so its stars are not cut off
-    scale_y_continuous(breaks = seq(0, 15, 5), expand = expansion(mult = c(0.05, 0.15))) +
-    labs(x = NULL, y = "Effect (% change in P(correct))") +
-    end_axes_at_ticks()
+    add_bracket(1, 2, y_bracket, p) +
+    scale_y_continuous(breaks = yt, limits = range(yt)) +
+    labs(x = NULL, y = "Effect (% change in P(correct))")
+  end_axes_at_ticks(plot, axes = "y")  # categories: x axis stays full length
 }
 ```
 
@@ -298,36 +376,57 @@ plot_group_comparison <- function(control, drug, p) {
 Text sitting on a line or dot is the commonest plotting mistake, it is easy
 to miss on screen, and it is the kind of thing a code-writing agent produces
 and cannot see. Measure it instead: after the layout is final, compare each
-text's bounding box with the other texts, the lines and the points, and
-**raise** (principle 9) if any overlap. This check caught a real problem while
-writing these examples: the first bracket label sat directly on its line.
-Then `check_text_collisions` raised, and the 3 pt offset in `add_bracket`
-is the fix.
+text's bounding box with the other texts, the lines and the scatter points,
+and **raise** (principle 9) if any overlap. The bracket label in idea 4 sits
+3 pt above its line so that this check passes.
+
+This is a heuristic, not a proof of a clean figure. It covers text drawn with
+`ax.text` or `ax.annotate` against other such text, `Line2D` lines
+(`ax.plot`, `axhline`, `axvline`), `hlines`/`vlines`, and the marker discs of
+`ax.scatter`. It does **not** cover bars, `fill_between`, images, annotation
+arrows, tick labels, `fig.text`, or text of other axes. Always also look at
+the render.
 
 ```python
+def text_text_overlaps(texts, boxes):
+    """Pairs of texts whose boxes overlap."""
+    return [(a.get_text(), b.get_text())
+            for i, (a, abox) in enumerate(zip(texts, boxes))
+            for b, bbox in zip(texts[i + 1:], boxes[i + 1:])
+            if abox.overlaps(bbox)]
+
+
+def text_line_overlaps(ax, texts, boxes):
+    """(text, "a line") for texts crossed by a Line2D or an hlines/vlines segment."""
+    paths = [line.get_path().transformed(line.get_transform()) for line in ax.lines]
+    for coll in ax.collections:
+        if isinstance(coll, LineCollection):
+            paths += [Path(ax.transData.transform(seg)) for seg in coll.get_segments()]
+    return [(t.get_text(), "a line") for t, box in zip(texts, boxes)
+            if any(path.intersects_bbox(box, filled=False) for path in paths)]
+
+
+def text_point_overlaps(ax, texts, boxes):
+    """(text, "a point") for texts that cover a scatter marker."""
+    found = []
+    for coll in (c for c in ax.collections if isinstance(c, PathCollection)):
+        radius = 0.5 * np.sqrt(coll.get_sizes().max()) * ax.figure.dpi / 72
+        points = ax.transData.transform(coll.get_offsets())
+        found += [(t.get_text(), "a point") for t, box in zip(texts, boxes)
+                  if any(box.padded(radius).contains(x, y) for x, y in points)]
+    return found
+
+
 def check_text_collisions(ax, pad_pt=1.0):
-    """Raise if any ax.text/annotate box overlaps another text, a line or a point."""
+    """Raise if ax.text/annotate text overlaps other text, a line or a scatter point."""
     fig = ax.figure
     fig.canvas.draw()  # a layout that is not final gives wrong boxes
     renderer = fig.canvas.get_renderer()
-    pad_px = pad_pt * fig.dpi / 72
     texts = list(ax.texts)
-    boxes = [t.get_window_extent(renderer).padded(pad_px) for t in texts]
-    found = []
-    for i, (text, box) in enumerate(zip(texts, boxes)):
-        found += [(text.get_text(), other.get_text())
-                  for other, obox in zip(texts[i + 1:], boxes[i + 1:])
-                  if box.overlaps(obox)]
-        for line in ax.lines:
-            path = line.get_path().transformed(line.get_transform())
-            if path.intersects_bbox(box, filled=False):
-                found.append((text.get_text(), "a line"))
-        for coll in (c for c in ax.collections if isinstance(c, PathCollection)):
-            radius = 0.5 * np.sqrt(coll.get_sizes().max()) * fig.dpi / 72
-            for x, y in ax.transData.transform(coll.get_offsets()):
-                if box.padded(radius).contains(x, y):
-                    found.append((text.get_text(), "a point"))
-                    break
+    boxes = [t.get_window_extent(renderer).padded(pad_pt * fig.dpi / 72) for t in texts]
+    found = (text_text_overlaps(texts, boxes)
+             + text_line_overlaps(ax, texts, boxes)
+             + text_point_overlaps(ax, texts, boxes))
     if found:
         raise ValueError(f"text collides with: {found}")
     return ax
@@ -351,10 +450,10 @@ tested and reused one at a time, and one panel can be rerun without redrawing
 the rest.
 
 ```python
-def compose_figure(dose, effect, control, drug, p):
+def compose_figure(dose, effect, control, drug, p, rng):
     fig, axes = plt.subplot_mosaic([["a", "b"]], figsize=(8, 3.5), layout="constrained")
     plot_dose_response(axes["a"], dose, effect)
-    plot_group_comparison(axes["b"], control, drug, p)
+    plot_group_comparison(axes["b"], control, drug, p, rng)
     for label, ax in axes.items():
         ax.text(-0.25, 1.05, label, transform=ax.transAxes, fontsize=16, fontweight="bold")
         check_text_collisions(ax)
@@ -390,7 +489,9 @@ A figure legend needs the test, the statistic, the p-value and n for every
 panel. Collecting these as the figure is made (not from memory afterwards)
 means the legend and the figure cannot drift apart. Make it fail loudly when
 a panel has no entry; "no test applies" is an explicit answer (`None`), not a
-missing one.
+missing one. Each entry carries the test name, what was compared, the
+formatted test result (for example `"t = -9.90"`, so any statistic fits), the
+p-value and n.
 
 ```python
 def write_stats_report(path, title, entries, panels):
@@ -403,7 +504,7 @@ def write_stats_report(path, title, entries, panels):
         if entries[panel] is None:
             lines.append("No statistical test applies.")
         for e in entries[panel] or []:
-            lines.append(f"- {e['test']}: {e['what']}, t = {e['statistic']:.2f}, "
+            lines.append(f"- {e['test']}: {e['what']}, {e['result']}, "
                          f"p = {e['p']:.2g}, n = {e['n']}")
         lines.append("")
     with open(path, "w") as f:
@@ -421,7 +522,7 @@ function write_stats_report(path, title, entries, panels)
             println(io, "## Panel ", panel)
             isnothing(entries[panel]) && println(io, "No statistical test applies.")
             for e in something(entries[panel], [])
-                println(io, "- $(e.test): $(e.what), t = $(round(e.statistic; digits = 2)), ",
+                println(io, "- $(e.test): $(e.what), $(e.result), ",
                         "p = $(round(e.p; sigdigits = 2)), n = $(e.n)")
             end
             println(io)
@@ -441,8 +542,8 @@ write_stats_report <- function(path, title, entries, panels) {
     lines <- c(lines, paste("## Panel", panel))
     if (is.null(entries[[panel]])) lines <- c(lines, "No statistical test applies.")
     for (e in entries[[panel]]) {
-      lines <- c(lines, sprintf("- %s: %s, t = %.2f, p = %.2g, n = %d",
-                                e$test, e$what, e$statistic, e$p, e$n))
+      lines <- c(lines, sprintf("- %s: %s, %s, p = %.2g, n = %d",
+                                e$test, e$what, e$result, e$p, e$n))
     }
     lines <- c(lines, "")
   }
@@ -465,11 +566,11 @@ if __name__ == "__main__":
     import sys
     out = sys.argv[1]
     t, p = stats.ttest_ind(control, drug, equal_var=False)
-    fig = compose_figure(dose, effect, control, drug, p)
+    fig = compose_figure(dose, effect, control, drug, p, rng)
     save_figure(fig, f"{out}/fig_py")
     write_stats_report(f"{out}/fig_py_stats.md", "Figure 1", {
         "a": None,
-        "b": [{"test": "Welch t-test", "what": "control vs drug", "statistic": t,
+        "b": [{"test": "Welch t-test", "what": "control vs drug", "result": f"t = {t:.2f}",
                "p": p, "n": control.size + drug.size}],
     }, panels=["a", "b"])
 ```
@@ -487,8 +588,8 @@ fig = compose_figure(dose, effect, control, drug, pvalue(test), rng)
 save_figure(fig, joinpath(out, "fig_jl"))
 write_stats_report(joinpath(out, "fig_jl_stats.md"), "Figure 1",
     Dict("a" => nothing,
-         "b" => [(test = "Welch t-test", what = "control vs drug", statistic = test.t,
-                  p = pvalue(test), n = length(control) + length(drug))]),
+         "b" => [(test = "Welch t-test", what = "control vs drug",
+                  result = "t = $(round(test.t; digits = 2))", p = pvalue(test), n = length(control) + length(drug))]),
     ["a", "b"])
 ```
 
@@ -505,7 +606,8 @@ save_figure(compose_figure(dose, effect, control, drug, test$p.value), file.path
 write_stats_report(file.path(out, "fig_r_stats.md"), "Figure 1",
   list(a = NULL,
        b = list(list(test = "Welch t-test", what = "control vs drug",
-                     statistic = unname(test$statistic), p = test$p.value, n = 24L))),
+                     result = sprintf("t = %.2f", test$statistic), p = test$p.value,
+                     n = length(control) + length(drug)))),
   panels = c("a", "b"))
 ```
 
