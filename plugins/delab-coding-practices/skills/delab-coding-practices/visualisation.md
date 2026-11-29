@@ -4,7 +4,9 @@ Reference for principle 4 in [`SKILL.md`](SKILL.md). The rule: **the central
 message to the audience should be immediately clear from the visualisation.**
 This file covers *what a figure should say and how to make that readable*.
 How it should *look* (fonts, palettes, plotting conventions) is aesthetics,
-which is covered separately.
+which is covered separately. For practical plotting ideas with Python, Julia
+and R examples (style in one place, axes ending at the ticks, significance
+brackets, collision checks, composing panels), see [`plotting.md`](plotting.md).
 
 It is language-agnostic: the same ideas apply in Python, Julia, MATLAB, and R.
 
