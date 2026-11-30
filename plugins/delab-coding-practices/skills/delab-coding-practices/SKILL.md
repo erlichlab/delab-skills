@@ -102,7 +102,8 @@ visualisation), make sure the user (or project manager) has clearly stated the
 
 - The same data supports many different figures; the point decides which one.
 
-See [`visualisation.md`](visualisation.md) for details.
+See [`visualisation.md`](visualisation.md) for details, and
+[`plotting.md`](plotting.md) for practical plotting ideas (Python, Julia, R).
 
 ## 5. Small, single-purpose functions
 
